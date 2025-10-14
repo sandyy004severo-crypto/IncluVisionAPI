@@ -1,0 +1,6 @@
+@IncluVisionAPI_HostAddress = http://localhost:5166
+
+GET {{IncluVisionAPI_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

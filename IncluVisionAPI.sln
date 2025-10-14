@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.5.2.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IncluVisionAPI", "IncluVisionAPI.csproj", "{FFF1437B-5542-7FAC-4E72-58A6B503045E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IncluVisionAPI.Tests", "IncluVisionAPI.Tests\IncluVisionAPI.Tests.csproj", "{3A0B2A31-F2DA-1344-F06A-FF6453E24115}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FFF1437B-5542-7FAC-4E72-58A6B503045E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FFF1437B-5542-7FAC-4E72-58A6B503045E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FFF1437B-5542-7FAC-4E72-58A6B503045E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FFF1437B-5542-7FAC-4E72-58A6B503045E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3A0B2A31-F2DA-1344-F06A-FF6453E24115}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3A0B2A31-F2DA-1344-F06A-FF6453E24115}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3A0B2A31-F2DA-1344-F06A-FF6453E24115}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3A0B2A31-F2DA-1344-F06A-FF6453E24115}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {364ACB81-67EB-4000-9E78-15E772203921}
+	EndGlobalSection
+EndGlobal

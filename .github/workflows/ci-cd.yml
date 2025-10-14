@@ -1,0 +1,198 @@
+name: CI/CD - IncluVisionAPI
+
+on:
+  push:
+    branches: ["dev", "main"]
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Ambiente para deploy (staging|prod)"
+        required: false
+        default: "staging"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 1) Build & Test (.NET)
+  build_and_test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            9.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build (Release)
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Test (Release)
+        run: dotnet test IncluVisionAPI.Tests/IncluVisionAPI.Tests.csproj --configuration Release --no-build --verbosity normal
+
+  # 2) Build & Push image (GHCR)
+  build_and_push_image:
+    name: Build & Push to GHCR
+    needs: build_and_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag_sha: ${{ steps.meta.outputs.tag_sha }}
+      tag_latest: ${{ steps.meta.outputs.tag_latest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GHCR login (via GITHUB_TOKEN)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Set image meta (owner lowercase)
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          OWNER_LC="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          # nome canônico da imagem: ghcr.io/<owner>/incluvisionapi
+          echo "image=ghcr.io/${OWNER_LC}/incluvisionapi" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag_latest=latest" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          docker build \
+            -t ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_sha }} \
+            -t ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_latest }} .
+
+      - name: Push
+        run: |
+          docker push ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_sha }}
+          docker push ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_latest }}
+
+  # 3) Gate: checa se os secrets de SSH existem e exporta output "ready"
+  check_ssh_secrets:
+    name: Check SSH Secrets
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.set.outputs.ready }}
+    steps:
+      - id: set
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY:  ${{ secrets.SSH_KEY }}
+          SSH_APP_DIR: ${{ secrets.SSH_APP_DIR }}
+        run: |
+          if [ -n "$SSH_HOST" ] && [ -n "$SSH_USER" ] && [ -n "$SSH_KEY" ] && [ -n "$SSH_APP_DIR" ]; then
+            echo "ready=true"  >> "$GITHUB_OUTPUT"
+            echo "✅ SSH secrets encontrados. Deploy REAL habilitado."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️  SSH_* ausentes. Será executado DEPLOY SIMULADO."
+          fi
+
+  # 4) Deploy STAGING — por branch (dev) ou manual (env=staging)
+  deploy_staging:
+    name: Deploy Staging
+    needs: [build_and_push_image, check_ssh_secrets]
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      || (github.event_name == 'workflow_dispatch' && inputs.env == 'staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Contexto do deploy (staging)
+        run: |
+          echo "Branch: ${{ github.ref }}"
+          echo "Imagem: ${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+          echo "SSH Ready? ${{ needs.check_ssh_secrets.outputs.ready }}"
+
+      # Caminho REAL (com servidor)
+      - name: Deploy via SSH (staging) — REAL
+        if: needs.check_ssh_secrets.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.SSH_APP_DIR }}"
+            # opcional: login no GHCR com token próprio
+            if [ -n "${{ secrets.GHCR_TOKEN || '' }}" ]; then
+              echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USER }}" --password-stdin
+            fi
+            export GHCR_IMAGE="${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+            ENV_FILE=""
+            [ -f ".env.staging" ] && ENV_FILE="--env-file .env.staging"
+            docker compose $ENV_FILE --profile staging pull
+            docker compose $ENV_FILE --profile staging up -d --remove-orphans
+            docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Ports}}"
+
+      # Caminho SIMULADO (sem servidor)
+      - name: Deploy SIMULADO (staging)
+        if: needs.check_ssh_secrets.outputs.ready != 'true'
+        run: |
+          echo "🔸 Deploy de STAGING SIMULADO (SSH_* não configurados)."
+          echo "• pull da imagem: ${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+          echo "• docker compose --profile staging up -d  (simulado)"
+          echo "✅ Aplicação 'simulada' em: http://staging-incluvision.local:5050"
+
+  # 5) Deploy PRODUÇÃO — por branch (main) ou manual (env=prod)
+  deploy_production:
+    name: Deploy Production
+    needs: [build_and_push_image, check_ssh_secrets]
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.env == 'prod')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Contexto do deploy (prod)
+        run: |
+          echo "Branch: ${{ github.ref }}"
+          echo "Imagem: ${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+          echo "SSH Ready? ${{ needs.check_ssh_secrets.outputs.ready }}"
+
+      # Caminho REAL (com servidor)
+      - name: Deploy via SSH (prod) — REAL
+        if: needs.check_ssh_secrets.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.SSH_APP_DIR }}"
+            if [ -n "${{ secrets.GHCR_TOKEN || '' }}" ]; then
+              echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USER }}" --password-stdin
+            fi
+            export GHCR_IMAGE="${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+            ENV_FILE=""
+            [ -f ".env.prod" ] && ENV_FILE="--env-file .env.prod"
+            docker compose $ENV_FILE --profile prod pull
+            docker compose $ENV_FILE --profile prod up -d --remove-orphans
+            docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Ports}}"
+
+      # Caminho SIMULADO (sem servidor)
+      - name: Deploy SIMULADO (prod)
+        if: needs.check_ssh_secrets.outputs.ready != 'true'
+        run: |
+          echo "🔸 Deploy de PRODUÇÃO SIMULADO (SSH_* não configurados)."
+          echo "• pull da imagem: ${{ needs.build_and_push_image.outputs.image }}:${{ needs.build_and_push_image.outputs.tag_latest }}"
+          echo "• docker compose --profile prod up -d  (simulado)"
+          echo "✅ Aplicação 'simulada' em: http://prod-incluvision.local:5046"

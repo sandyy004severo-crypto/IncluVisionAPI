@@ -1,0 +1,55 @@
+version: "3.9"
+
+services:
+  # build local (sem GHCR) — útil pra testar no desktop
+  api-devlocal:
+    profiles: ["devlocal"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: incluversionapi-local:dev
+    container_name: incluversionapi-devlocal
+    ports:
+      - "5040:8080"
+    environment:
+      # pode sobrescrever aqui se quiser
+      ASPNETCORE_ENVIRONMENT: "Development"
+      # ATENÇÃO: defina uma chave durante os testes locais
+      Jwt__Key: "dev-super-secret-key"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # staging — usa imagem do registro (GHCR). Porta externa 5050
+  api-staging:
+    profiles: ["staging"]
+    image: ${GHCR_IMAGE:-ghcr.io/owner/incluvisionapi:latest}
+    container_name: incluversionapi-staging
+    restart: unless-stopped
+    env_file:
+      - .env.staging
+    ports:
+      - "5050:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # produção — usa imagem do registro (GHCR). Porta externa 5046
+  api-prod:
+    profiles: ["prod"]
+    image: ${GHCR_IMAGE:-ghcr.io/owner/incluvisionapi:latest}
+    container_name: incluversionapi-prod
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    ports:
+      - "5046:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
